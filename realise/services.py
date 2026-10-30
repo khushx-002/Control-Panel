@@ -63,7 +63,7 @@ MONTHS_ORDER = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN',
 CHANNEL_GROUPS = ['GT', 'ROI', 'MT', 'HORECA', 'CSD', 'REST']
 REST_SOURCE_GROUPS = [
     'E-COMMERCE', 'CASH SALE', 'CORPORATE', 'SANGAT',
-    'BRANCH', 'STAFF', 'REFERENCE', 'PURCHASE OIL',
+    'BRANCH', 'STAFF', 'REFERENCE', 'PURCHASE OIL', 'BULK OIL',
 ]
 
 
@@ -3319,7 +3319,8 @@ def _fmt_doc_date(value):
 
 def _channel_state_label(channel, state_name, whitelist):
     """Python mirror of the dashboard's channelStateLabel: map a raw state spelling
-    to the channel's fixed label, or None when the state isn't in this channel."""
+    to the channel's fixed label. A state not on the channel's list keeps its own name
+    (it is no longer dropped), so its row in the dashboard still opens its invoices."""
     s = str(state_name or '').strip().upper()
     entries = whitelist.get(channel)
     if not entries:
@@ -3328,7 +3329,7 @@ def _channel_state_label(channel, state_name, whitelist):
         for match in entry.get('match', []):
             if str(match).strip().upper() == s:
                 return entry['label']
-    return None
+    return s or 'UNKNOWN'
 
 
 def _derived_node_match(derived, filters):

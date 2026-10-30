@@ -846,8 +846,8 @@
                ? CHANNEL_STATE_WHITELIST[name] : null;
     return all.filter(function (r) {
       if (!members[String(r.u_main_group || '').trim().toUpperCase()]) return false;
-      /* channelStateLabel returns null when the state is not on this channel's
-         list - exactly how the card drops it. */
+      /* channelStateLabel no longer returns null (a state off the channel's list
+         keeps its own name), so this keeps every row - the same rows the card counts. */
       if (wl && typeof channelStateLabel === 'function') {
         return channelStateLabel(name, r.state) !== null;
       }

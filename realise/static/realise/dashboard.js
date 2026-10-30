@@ -91,7 +91,8 @@ var CHANNEL_BLOCKS=[
   {name:'ECOM', members:['E-COMMERCE']},
   {name:'HORECA', members:['HORECA']},
   {name:'CSD', members:['CSD']},
-  {name:'REST', members:['CASH SALE','CORPORATE','SANGAT','BRANCH','STAFF','REFERENCE','PURCHASE OIL']}
+  // BULK OIL sits in REST so its sales are not left out of the cards and the Done Ltr KPI.
+  {name:'REST', members:['CASH SALE','CORPORATE','SANGAT','BRANCH','STAFF','REFERENCE','PURCHASE OIL','BULK OIL']}
 ];
 // Territory ground truth, supplied by the server (single source = TERRITORY_SHEET).
 var TERRITORY_DATA=window.__CP.territory;
@@ -113,7 +114,9 @@ function channelStateLabel(channel,stateName){
   if(!list)return String(stateName||'UNKNOWN').trim().toUpperCase()||'UNKNOWN';
   var s=String(stateName||'').trim().toUpperCase();
   for(var i=0;i<list.length;i++){if(list[i].match.indexOf(s)!==-1)return list[i].label;}
-  return null; // not in this channel's fixed list
+  // Not on this channel's list: keep the sale under its own state name instead of dropping
+  // it, so the channel cards and the Done Ltr KPI add up to the same total as the Done popup.
+  return s||'UNKNOWN';
 }
 function assignedPerson(group,state){
   group=String(group||'').trim().toUpperCase();
@@ -3089,7 +3092,7 @@ function dimMeta(dim){
 }
 function orderStates(channel,names){
   var wl=CHANNEL_STATE_WHITELIST[channel];
-  if(wl){var ord={};for(var i=0;i<wl.length;i++)ord[wl[i].label]=i;return names.sort(function(a,b){return (ord[a]==null?99:ord[a])-(ord[b]==null?99:ord[b]);});}
+  if(wl){var ord={};for(var i=0;i<wl.length;i++)ord[wl[i].label]=i;return names.sort(function(a,b){return (ord[a]==null?99:ord[a])-(ord[b]==null?99:ord[b])||a.localeCompare(b);});}
   return names.sort();
 }
 function orderPersons(names){
@@ -4008,7 +4011,8 @@ function buildCardRows(channel,members,rows,targetNodes,oihRows){
   });
   if(!isREST && CHANNEL_STATE_WHITELIST[channel]){
     var ord={},wl=CHANNEL_STATE_WHITELIST[channel];for(var w=0;w<wl.length;w++)ord[wl[w].label]=w;
-    list.sort(function(a,b){return (ord[a.name]==null?99:ord[a.name])-(ord[b.name]==null?99:ord[b.name]);});
+    // Listed states first, in the sheet's order; any other state after them, biggest Done first.
+    list.sort(function(a,b){return (ord[a.name]==null?99:ord[a.name])-(ord[b.name]==null?99:ord[b.name])||b.done-a.done;});
   }else list.sort(function(a,b){return b.done-a.done||a.name.localeCompare(b.name);});
   return list;
 }
