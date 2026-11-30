@@ -3378,8 +3378,9 @@ def _state_name(row):
 # channel) regardless of their BP/ship-to state — mostly Gurugram/Faridabad (HR)
 # accounts treated as Delhi-NCR territory. Matched by CardCode across every realise
 # state view: Done (sales proc), Order-in-Hand, the invoice/SO popups, and the OIH
-# breakdown. Source: management mapping (OCRD export, 2026-06-20). Edit this set to
-# add/remove customers.
+# breakdown. Source: management mapping (OCRD export, 2026-06-20; CUSTA000364 VDH STORE
+# GHAZIABAD and CUSTA001154 M/S PUNEET ENTERPRISE, both Ghaziabad UP, added 2026-11-30).
+# Edit this set to add/remove customers.
 DELHI_GT_REMAP_STATE = 'DELHI'
 DELHI_GT_REMAP_CARDCODES = frozenset({
     'CUSTA000365', 'CUSTA001073', 'CUSTA000998', 'CUSTA000578', 'CUSTA000352',
@@ -3399,6 +3400,7 @@ DELHI_GT_REMAP_CARDCODES = frozenset({
     'CUSTA000764', 'CUSTA000783', 'CUSTA000798', 'CUSTA000355', 'CUSTA000099',
     'CUSTA000027', 'CUSTA000429', 'CUSTA000722', 'CUSTA000927', 'CUSTA001078',
     'CUSTA000708', 'CUSTA000650', 'CUSTA000926', 'CUSTA000372', 'CUSTA001075',
+    'CUSTA000364', 'CUSTA001154',
 })
 
 
