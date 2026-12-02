@@ -4961,7 +4961,8 @@ _OIH_LINE_SQL = f'''
 
 
 # Warehouses whose on-hand stock (in litres) is shown per item in the OIH popup.
-OIH_STOCK_WAREHOUSES = ['GP-FG', 'BH-EC', 'BH-PF', 'BH-BT']
+# GP-FG and BH-EC left out, BH-PTD (pouch, tin, drum) added: 2026-12-02, as asked.
+OIH_STOCK_WAREHOUSES = ['BH-PF', 'BH-BT', 'BH-PTD']
 
 
 def _warehouse_stock_litres(item_codes):
@@ -5181,7 +5182,7 @@ def get_oih_dimension_rows():
             'premium_pcs': round(v['premium_pcs'], 2), 'commodity_pcs': round(v['commodity_pcs'], 2)}
            for k, v in agg.items()]
     # On-hand stock per warehouse, keyed by item NAME (each ItemCode counted once), in both
-    # litres and pieces, so the window can show GP-FG / BH-EC / BH-PF columns on item rows and
+    # litres and pieces, so the window can show the OIH_STOCK_WAREHOUSES columns on item rows and
     # switch its Stock/Required columns between the two units.
     all_codes = {c for codes in name_codes.values() for c in codes}
     stock = _warehouse_stock_lit_pcs(all_codes)
