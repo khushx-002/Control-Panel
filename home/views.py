@@ -4,7 +4,7 @@ import logging
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.models import Group
-from django.http import HttpResponseForbidden, JsonResponse
+from django.http import JsonResponse
 from django.shortcuts import render, redirect
 from django.views.decorators.http import require_http_methods
 
@@ -48,6 +48,9 @@ LANDING_ROUTES = [
     ('can_customer_master',      'realise:customer_master'),
     ('can_expenses',             'dashboard:expenses'),
     ('can_salaries',             'dashboard:salaries'),
+    # The Sales module page (/sales/) is not in the sidebar, so it goes last - but it must be
+    # here, or an account whose only tick is the "Sales" module is told it has no pages.
+    ('can_sales',                'sales:dashboard'),
 ]
 
 
@@ -60,8 +63,9 @@ def landing(request):
             return redirect(route)
     if _is_user_admin(request.user):
         return redirect('user_management')
-    return HttpResponseForbidden(
-        'Your account has no pages enabled yet. Please ask an administrator for access.')
+    # Not a bare-text 403 any more: that gave no name and no way out, so a PC still signed in
+    # to the wrong account was stuck on it. The page names the account and offers Sign out.
+    return render(request, 'home/no_access.html', status=403)
 
 
 # ── User management (create users & assign access without the Django admin) ─────────────────
