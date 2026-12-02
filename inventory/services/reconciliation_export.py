@@ -17,8 +17,8 @@ def build_reconciliation_xlsx(date_from=None, date_to=None, only="broken", schem
     else:
         data = get_reconciliation(date_from=date_from, date_to=date_to, schema=schema)
     chains = data.get("chains", [])
-    if only == "broken":
-        chains = [c for c in chains if c.get("status") != "MATCHED"]
+    if only == "broken":   # same as the page's "Broken" chip: real problems, not orders still being delivered
+        chains = [c for c in chains if c.get("status") in ("MISMATCH", "INCOMPLETE")]
     company = "Oil + Beverages" if combined else ("Beverages" if schema == "beverages" else "Oil")
 
     head_font = Font(name="Calibri", size=10, bold=True, color="FFFFFFFF")
@@ -28,6 +28,7 @@ def build_reconciliation_xlsx(date_from=None, date_to=None, only="broken", schem
     right = Alignment(horizontal="right", vertical="center")
     status_fill = {
         "MISMATCH": PatternFill("solid", fgColor="FFFECACA"),
+        "PARTIAL": PatternFill("solid", fgColor="FFE0F2FE"),
         "INCOMPLETE": PatternFill("solid", fgColor="FFFEF3C7"),
         "MATCHED": PatternFill("solid", fgColor="FFDCFCE7"),
     }

@@ -48,7 +48,7 @@
   .rc-export{background:#fff;color:var(--rz-indigo-deep);border:1px solid var(--rz-card-brd);margin-left:auto}
   .rc-export:hover{background:var(--rz-soft);border-color:var(--rz-soft-brd)}
 
-  .rc-kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin:0 0 12px}
+  .rc-kpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px;margin:0 0 12px}
   .rc-kpi{position:relative;overflow:hidden;border-radius:16px;padding:16px 17px 15px;color:var(--rz-ink);cursor:pointer;
     background:var(--rz-card);border:1px solid var(--rz-card-brd);box-shadow:var(--rz-shadow);transition:transform .12s,box-shadow .12s,border-color .12s}
   .rc-kpi::before{content:"";position:absolute;left:0;right:0;top:0;height:3px;background:var(--kpi-acc,var(--rz-acc-indigo))}
@@ -61,6 +61,7 @@
   .rc-kpi.k-match{--kpi-acc:var(--rz-acc-green)}
   .rc-kpi.k-mis{--kpi-acc:var(--rz-acc-red)}
   .rc-kpi.k-inc{--kpi-acc:var(--rz-acc-amber)}
+  .rc-kpi.k-part{--kpi-acc:#0ea5e9}
   .rc-kpi.k-val{--kpi-acc:var(--rz-acc-teal)}
   @media(max-width:1100px){.rc-kpis{grid-template-columns:repeat(3,1fr)}}
 
@@ -94,6 +95,7 @@
   .b-MATCHED{background:#dcfce7;color:#166534}
   .b-MISMATCH{background:#fee2e2;color:#b91c1c}
   .b-INCOMPLETE{background:#fef3c7;color:#92400e}
+  .b-PARTIAL{background:#e0f2fe;color:#075985}
   .rc-detail{font-size:11.5px;color:var(--rz-muted)}
   .rc-cnt{font-size:10px;color:var(--rz-faint);font-weight:700}
   .rc-empty{padding:34px;text-align:center;color:var(--rz-faint);font-size:13px}
@@ -137,6 +139,8 @@
   .rc-pop-sub b.cn{color:#b45309}
   td.rc-cn .rc-amt{color:#b45309;font-weight:700;border-bottom-color:#e7c88a}
   td.rc-cn:hover .rc-amt{color:#92400e;border-bottom-color:#b45309}
+  .rc-pop-row.rc-pop-off{opacity:.55}
+  .rc-pop-row.rc-pop-off .da{text-decoration:line-through}
   .rc-pop-ref{font-size:10.5px;color:var(--rz-faint);padding:0 0 3px 12px;letter-spacing:.2px}
   .rc-pop-empty{color:var(--rz-faint)}
 </style>
@@ -207,7 +211,7 @@
         <thead><tr>
           <th class="rc-sno">S.No.</th><th>Mart PO</th><th>Date</th>
           <th class="num">PO Total</th><th class="num">SO</th><th class="num">GRPO</th>
-          <th class="num">A/P</th><th class="num">A/R</th><th class="num">Credit Note</th><th>Status</th>
+          <th class="num" title="A/P invoice value before TDS (what Wellness billed). Click an amount to see the total SAP shows, after TDS.">A/P</th><th class="num">A/R</th><th class="num">Credit Note</th><th>Status</th>
         </tr></thead>
         <tbody id="rcBody"><tr><td colspan="10" class="rc-empty">Loading…</td></tr></tbody>
       </table>
@@ -229,7 +233,7 @@
 <script>
 (function(){
   var DATA={summary:{},chains:[],tolerance:1};
-  var filter='broken';   // status filter: broken | mismatch | incomplete | matched | all
+  var filter='broken';   // status filter: broken | mismatch | partial | incomplete | matched | all
   var search='';         // free-text query (lower-cased); when set, spans ALL statuses
   var schema='oil';      // seller company: oil | beverages
   // Match driller: pick documents, show rows where they are equal / not equal.
@@ -270,7 +274,7 @@
         b.classList.toggle('on', b.getAttribute('data-schema')===schema);
       });
     }
-    if(['broken','mismatch','incomplete','matched','all'].indexOf(st.filter)!==-1) filter=st.filter;
+    if(['broken','mismatch','partial','incomplete','matched','all'].indexOf(st.filter)!==-1) filter=st.filter;
     if(st.from) document.getElementById('rcFrom').value=st.from;
     if(st.to) document.getElementById('rcTo').value=st.to;
     if(st.search){
@@ -372,9 +376,10 @@
     var cards=[
       {l:'PO Chains',v:num(s.total||0),c:'k-total',f:'all',t:'Show all PO chains'},
       {l:'Matched',v:num(s.matched||0),c:'k-match',f:'matched',t:'Show only matched chains'},
-      {l:'Mismatch',v:num(s.mismatch||0),c:'k-mis',f:'mismatch',t:'Show only mismatched chains'},
+      {l:'Mismatch',v:num(s.mismatch||0),c:'k-mis',f:'mismatch',t:'Show only POs where GRPO / A/P / A/R disagree, or more was billed than ordered'},
+      {l:'Partly Delivered',v:num(s.partial||0),c:'k-part',f:'partial',t:'Show only POs where GRPO = A/P = A/R, but the order is not fully delivered yet'},
       {l:'Incomplete',v:num(s.incomplete||0),c:'k-inc',f:'incomplete',t:'Show only incomplete chains'},
-      {l:'Mismatch Value',v:'₹'+num(s.mismatch_value||0),c:'k-val',f:'mismatch',t:'Total spread across mismatched chains — click to show them'}
+      {l:'Mismatch Value',v:'₹'+num(s.mismatch_value||0),c:'k-val',f:'mismatch',t:'Real billing gap: GRPO / A/P / A/R differences plus anything billed beyond the order. The undelivered part of an order is not counted. Click to show these POs'}
     ];
     document.getElementById('rcKpis').innerHTML=cards.map(function(k){
       return '<div class="rc-kpi '+k.c+(filter===k.f?' sel':'')+'" data-f="'+k.f+'" role="button" tabindex="0" title="'+k.t+'">'
@@ -383,10 +388,11 @@
   }
 
   function counts(){
-    var c={all:0,broken:0,mismatch:0,incomplete:0,matched:0};
+    var c={all:0,broken:0,mismatch:0,partial:0,incomplete:0,matched:0};
     (DATA.chains||[]).forEach(function(x){
       c.all++;
       if(x.status==='MATCHED')c.matched++;
+      else if(x.status==='PARTIAL')c.partial++;   // still being delivered - not "broken"
       else{ c.broken++; if(x.status==='MISMATCH')c.mismatch++; else c.incomplete++; }
     });
     return c;
@@ -395,6 +401,7 @@
     var c=counts();
     var chips=[
       {k:'broken',l:'Broken',n:c.broken},{k:'mismatch',l:'Mismatch',n:c.mismatch},
+      {k:'partial',l:'Partly delivered',n:c.partial},
       {k:'incomplete',l:'Incomplete',n:c.incomplete},{k:'matched',l:'Matched',n:c.matched},
       {k:'all',l:'All',n:c.all}
     ];
@@ -407,15 +414,16 @@
     if(filter==='all')return true;
     if(filter==='matched')return x.status==='MATCHED';
     if(filter==='mismatch')return x.status==='MISMATCH';
+    if(filter==='partial')return x.status==='PARTIAL';
     if(filter==='incomplete')return x.status==='INCOMPLETE';
-    return x.status!=='MATCHED'; // broken
+    return x.status==='MISMATCH'||x.status==='INCOMPLETE'; // broken
   }
 
   // Searchable text for a chain: PO / date / vendor / status / detail + every underlying document
   // number and date across all nodes — so looking up a single invoice/GRPO/A-P/A-R doc finds its PO.
   function haystack(x){
     var parts=[x.po,x.po_date,x.vendor,x.status,x.detail];
-    ['po','so','grpo','ap','ar','delivery'].forEach(function(node){
+    ['po','so','so_closed','grpo','ap','ar','delivery'].forEach(function(node){
       (x[node+'_docs']||[]).forEach(function(d){ parts.push(d.num); parts.push(d.date); });
     });
     return parts.join(' ').toLowerCase();
@@ -522,10 +530,20 @@
         // "kis reference pe kata" — the base document this one was copied from.
         var refv=d.ref||(node==='so'?chain.po:''), rref='';
         if(reflbl&&refv){ rref='<div class="rc-pop-ref">↳ '+reflbl+' '+esc(refv)+'</div>'; }
+        // A/P: the amount on the row is before TDS (what Wellness billed); this is the Total SAP shows.
+        if(node==='ap'&&d.sap_total!=null&&d.tds){ rref+='<div class="rc-pop-ref">SAP total ₹'+num(d.sap_total)+' (after TDS ₹'+num(d.tds)+')</div>'; }
         return '<div class="rc-pop-row"><span class="dn">'+esc(d.num)+'</span>'+mk+'<span class="dt">'+esc(d.date||'')+'</span><span class="da">'+sgn+'₹'+num(d.amt)+'</span></div>'+rref;
       }).join('');
       if(docs.length>1){var t=0;docs.forEach(function(d){t+=Number(d.amt)||0;});
         html+='<div class="rc-pop-row rc-pop-tot"><span>'+docs.length+' docs</span><span>'+sgn+'₹'+num(t)+'</span></div>';}
+    }
+    // SO: an SO that SAP closed with nothing delivered is not counted, but it is still listed,
+    // so every SO SAP holds for this PO is visible.
+    var closed=(node==='so')?(chain.so_closed_docs||[]):[];
+    if(closed.length){
+      html+='<div class="rc-pop-sub">Closed in SAP, nothing delivered — not counted</div>'+closed.map(function(d){
+        return '<div class="rc-pop-row rc-pop-off"><span class="dn">'+esc(d.num)+'</span><span class="dt">'+esc(d.date||'')+'</span><span class="da">₹'+num(d.amt)+'</span></div>';
+      }).join('');
     }
     pop.innerHTML=html; pop.style.display='block'; popCell=td;
     var r=td.getBoundingClientRect(), pw=pop.offsetWidth, ph=pop.offsetHeight;
@@ -602,7 +620,7 @@
   document.getElementById('rcTo').addEventListener('change',saveState);
   document.getElementById('rcExport').addEventListener('click',function(){
     if(activeTab==='ledger'){ exportLedgersCSV(); return; }
-    var only=(filter==='matched'||filter==='all')?'all':'broken';
+    var only=(filter==='matched'||filter==='partial'||filter==='all')?'all':'broken';
     // The chains export ALWAYS combines both seller companies (schema=both), so a PO split across
     // Oil + Beverages reconciles in one sheet instead of showing a false spread on either toggle.
     var f=document.getElementById('rcFrom').value, t=document.getElementById('rcTo').value;

@@ -21,9 +21,13 @@ document that mixes several POs) is allocated to the right PO without double-cou
 
 A chain is:
     MATCHED     — all five amounts present and equal within the rupee tolerance
-    MISMATCH    — all five present but they differ  (a real reconciliation problem)
+    MISMATCH    — a real billing problem: GRPO / A/P / A/R disagree, or more was billed
+                  than ordered. Only these feed "Mismatch Value".
+    PARTIAL     — GRPO = A/P = A/R, just less than the order: the rest is not delivered yet.
+                  Not a billing problem (it used to be counted as MISMATCH, with the whole
+                  undelivered balance in Mismatch Value).
     INCOMPLETE  — one or more downstream documents are missing (often just in-flight)
-Only non-matched chains are "broken" and shown by default.
+MISMATCH and INCOMPLETE chains are "broken" and shown by default.
 """
 
 import re
@@ -75,6 +79,16 @@ def _num(v):
         return round(float(v or 0), 2)
     except (TypeError, ValueError):
         return 0.0
+
+
+def _inr(v):
+    """Whole rupees with Indian grouping (12,34,567) - the grouping every amount on the page uses."""
+    s = str(int(round(abs(v))))
+    head, tail = s[:-3], s[-3:]
+    while head:
+        tail = head[-2:] + "," + tail
+        head = head[:-2]
+    return ("-" if v < 0 else "") + tail
 
 
 def _sql_date(s, fallback):
@@ -143,15 +157,28 @@ def get_reconciliation(date_from=None, date_to=None, schema="oil"):
         # source documents (DocNum + its date + its line-level GTotal) behind every amount —
         # the UI makes the amounts clickable to reveal these reference numbers and dates.
 
-        # 2) Wellness SO documents, keyed by the PO number in NumAtCard.
-        so = _agg_docs(cur, f"""
-            SELECT {SO_KEY} AS "K", S."DocNum" AS "Num", TO_VARCHAR(S."DocDate",'YYYY-MM-DD') AS "Dt",
-                   ROUND(SUM(L."GTotal"),2) AS "Amt"
-            FROM {WELL}.ORDR S JOIN {WELL}.RDR1 L ON S."DocEntry"=L."DocEntry"
-            JOIN {WELL}.OCRD C ON S."CardCode"=C."CardCode"
-            WHERE S."CANCELED"='N' AND {WELL_CUST_IS_MART}
-              AND {SO_KEY} IN ({ponums})
-            GROUP BY {SO_KEY}, S."DocNum", S."DocDate" """)
+        # 2) Wellness SO documents, keyed by the PO number in NumAtCard. An SO that was CLOSED
+        #    without anything ever delivered or invoiced from it is NOT counted: either a dead
+        #    duplicate (the PO keyed twice, e.g. a second SO with ref '1026224501.', one closed
+        #    unused), which doubled the SO column - verified SO 1726106567 (₹49.6 cr) on PO
+        #    1026224501 and SO 1726086708 (₹24.1 cr) on PO 826224584 - or an order Wellness closed
+        #    without supplying. Those SOs are still collected (so_closed) so the page can name them.
+        so_unused = f"""S."DocStatus"='C'
+            AND NOT EXISTS (SELECT 1 FROM {WELL}.INV1 X JOIN {WELL}.OINV XH ON XH."DocEntry"=X."DocEntry"
+                            WHERE X."BaseType"=17 AND X."BaseEntry"=S."DocEntry" AND XH."CANCELED"='N')
+            AND NOT EXISTS (SELECT 1 FROM {WELL}.DLN1 Y JOIN {WELL}.ODLN YH ON YH."DocEntry"=Y."DocEntry"
+                            WHERE Y."BaseType"=17 AND Y."BaseEntry"=S."DocEntry" AND YH."CANCELED"='N')"""
+        def _so_docs(cond):
+            return _agg_docs(cur, f"""
+                SELECT {SO_KEY} AS "K", S."DocNum" AS "Num", TO_VARCHAR(S."DocDate",'YYYY-MM-DD') AS "Dt",
+                       ROUND(SUM(L."GTotal"),2) AS "Amt"
+                FROM {WELL}.ORDR S JOIN {WELL}.RDR1 L ON S."DocEntry"=L."DocEntry"
+                JOIN {WELL}.OCRD C ON S."CardCode"=C."CardCode"
+                WHERE S."CANCELED"='N' AND {WELL_CUST_IS_MART}
+                  AND {SO_KEY} IN ({ponums}) AND {cond}
+                GROUP BY {SO_KEY}, S."DocNum", S."DocDate" """)
+        so = _so_docs("NOT (%s)" % so_unused)
+        so_closed = _so_docs("(%s)" % so_unused)
 
         # 3) Wellness A/R invoices. Allocate to the PO by the SO's PO ref when that ref actually
         #    names a PO in the anchor list (INV1.BaseType=17 → ORDR.NumAtCard); OTHERWISE by the
@@ -314,6 +341,20 @@ def get_reconciliation(date_from=None, date_to=None, schema="oil"):
                 WHERE I."DocNum" IN ({_in_int_list(_an)})
                 GROUP BY I."DocNum", S."DocNum" """)
 
+        # 7a) SAP's own A/P total. The A/P column is the invoice value BEFORE TDS (what Wellness
+        #     billed, so it lines up with the A/R); the "Total" SAP shows on the A/P is after Mart
+        #     deducts TDS (~0.1%, e.g. 609264272: ₹48,47,850 billed, TDS ₹4,617, SAP ₹48,43,233).
+        #     Attach both to each A/P doc so the popup can show the figure SAP shows too.
+        if _pn:
+            sap_ap = {str(r["Num"]): r for r in _rows(cur, f"""
+                SELECT "DocNum" AS "Num", "DocTotal" AS "Tot", "WTSum" AS "TDS"
+                FROM {MART}.OPCH WHERE "CANCELED"='N' AND "DocNum" IN ({_in_int_list(_pn)}) """)}
+            for docs in ap.values():
+                for d in docs:
+                    h = sap_ap.get(str(d["num"]))
+                    if h:
+                        d["sap_total"] = _num(h["Tot"]); d["tds"] = _num(h["TDS"])
+
         cur.close()
     finally:
         try:
@@ -325,18 +366,20 @@ def get_reconciliation(date_from=None, date_to=None, schema="oil"):
     for p in pos:
         ponum = str(p["PONum"]); entry = str(p["Entry"])
         node = _build_nodes(p, ponum, entry, so, ar, grpo, ap, dl, cn_by_inv)
-        status, detail = _classify(_num(p["POTotal"]), node)
+        node["so_closed"] = sorted(so_closed.get(ponum, []), key=lambda d: d["num"])
+        status, detail, gap = _classify(_num(p["POTotal"]), node)
         chains.append({
             "po": p["PONum"], "po_date": p["PODate"], "vendor": p["Vendor"],
             "po_total": _num(p["POTotal"]),
             "po_docs": [{"num": str(p["PONum"]), "date": p["PODate"], "amt": _num(p["POTotal"])}],
             "so": node["so"], "so_cnt": node["so_cnt"], "so_docs": node["so_docs"],
+            "so_closed_docs": node["so_closed"],   # closed in SAP, nothing delivered - shown, not counted
             "grpo": node["grpo"], "grpo_cnt": node["grpo_cnt"], "grpo_docs": node["grpo_docs"],
             "ap": node["ap"], "ap_cnt": node["ap_cnt"], "ap_docs": node["ap_docs"],
             "ar": node["ar"], "ar_cnt": node["ar_cnt"], "ar_docs": node["ar_docs"],
             "cn": node["cn"], "cn_cnt": node["cn_cnt"], "cn_docs": node["cn_docs"],
             "delivery": node["dl"], "delivery_cnt": node["dl_cnt"], "delivery_docs": node["dl_docs"],
-            "status": status, "detail": detail,
+            "status": status, "detail": detail, "gap": gap,
         })
 
     return {"date_from": d_from, "date_to": d_to, "tolerance": TOLERANCE,
@@ -641,20 +684,35 @@ def _annotate_ar_match(ar_docs, grpo_docs, ap_docs):
 
 
 def _classify(po_total, node):
-    """Compare PO/SO/GRPO/A/P/A/R (Delivery excluded — optional). Returns (status, detail)."""
+    """Compare PO/SO/GRPO/A/P/A/R (Delivery excluded — optional). Returns (status, detail, gap),
+    where gap is the rupee amount of a real billing problem (0 unless MISMATCH).
+
+    Only GRPO / A/P / A/R disagreeing, or billing beyond the order, is a MISMATCH. When those three
+    agree and are simply below the PO/SO, the order is still being delivered: PARTIAL. Treating that
+    as MISMATCH put the whole undelivered balance into Mismatch Value - verified ₹186.3 cr on
+    29 Jul-30 Oct 2026 (Oil), of which only ₹2.77 cr was GRPO / A/P / A/R actually disagreeing."""
     labels = [("SO", node["so"]), ("GRPO", node["grpo"]), ("A/P", node["ap"]), ("A/R", node["ar"])]
     missing = [name for name, amt in labels if amt is None]
     if missing:
-        return "INCOMPLETE", "Missing " + ", ".join(missing)
+        if "SO" in missing and node.get("so_closed"):   # SAP has an SO - it was just closed unused
+            missing[missing.index("SO")] = "SO (%s closed, nothing delivered)" % ", ".join(
+                d["num"] for d in node["so_closed"])
+        return "INCOMPLETE", "Missing " + ", ".join(missing), 0.0
     present = [po_total] + [amt for _, amt in labels]
-    spread = max(present) - min(present)
-    if spread <= TOLERANCE:
-        return "MATCHED", None
-    return "MISMATCH", "Spread ₹%s" % format(round(spread), ",")
+    if max(present) - min(present) <= TOLERANCE:
+        return "MATCHED", None, 0.0
+    billed = [node["grpo"], node["ap"], node["ar"]]
+    gap = max(billed) - min(billed)
+    if gap > TOLERANCE:
+        return "MISMATCH", "GRPO / A/P / A/R differ by ₹%s" % _inr(gap), round(gap, 2)
+    over = node["ar"] - min(po_total, node["so"])
+    if over > TOLERANCE:
+        return "MISMATCH", "Billed ₹%s more than ordered" % _inr(over), round(over, 2)
+    return "PARTIAL", "Delivered ₹%s of ₹%s" % (_inr(node["ar"]), _inr(max(po_total, node["so"]))), 0.0
 
 
 def _summary(chains):
-    s = {"total": len(chains), "matched": 0, "mismatch": 0, "incomplete": 0,
+    s = {"total": len(chains), "matched": 0, "mismatch": 0, "partial": 0, "incomplete": 0,
          "mismatch_value": 0.0}
     for c in chains:
         st = c["status"]
@@ -662,9 +720,9 @@ def _summary(chains):
             s["matched"] += 1
         elif st == "MISMATCH":
             s["mismatch"] += 1
-            amts = [c["po_total"], c["so"], c["grpo"], c["ap"], c["ar"]]
-            amts = [a for a in amts if a is not None]
-            s["mismatch_value"] += round(max(amts) - min(amts), 2)
+            s["mismatch_value"] += c.get("gap") or 0.0
+        elif st == "PARTIAL":
+            s["partial"] += 1
         else:
             s["incomplete"] += 1
     s["mismatch_value"] = round(s["mismatch_value"], 2)
@@ -690,7 +748,7 @@ def get_reconciliation_combined(date_from=None, date_to=None):
     merged = {}
     for c in oil.get("chains", []):
         d = dict(c)
-        for node in ("so", "ar", "delivery"):
+        for node in ("so", "so_closed", "ar", "delivery"):
             d[node + "_docs"] = _tag_docs(c.get(node + "_docs"), "Oil")
         merged[str(c["po"])] = d
     for c in bev.get("chains", []):
@@ -698,10 +756,12 @@ def get_reconciliation_combined(date_from=None, date_to=None):
         dst = merged.get(key)
         if dst is None:                         # PO only in the beverages run (same anchor, so rare)
             d = dict(c)
-            for node in ("so", "ar", "delivery"):
+            for node in ("so", "so_closed", "ar", "delivery"):
                 d[node + "_docs"] = _tag_docs(c.get(node + "_docs"), "Bev")
             merged[key] = d
             continue
+        # Closed, unused SOs carry no amount - just list the beverages ones beside the oil ones.
+        dst["so_closed_docs"] = (dst.get("so_closed_docs") or []) + _tag_docs(c.get("so_closed_docs"), "Bev")
         for node in ("so", "ar", "delivery"):   # seller-side: ADD the beverages contribution
             sd = _tag_docs(c.get(node + "_docs"), "Bev")
             if not sd:
@@ -713,8 +773,9 @@ def get_reconciliation_combined(date_from=None, date_to=None):
 
     chains = []
     for c in merged.values():
-        node = {"so": c.get("so"), "grpo": c.get("grpo"), "ap": c.get("ap"), "ar": c.get("ar")}
-        c["status"], c["detail"] = _classify(_num(c.get("po_total")), node)
+        node = {"so": c.get("so"), "grpo": c.get("grpo"), "ap": c.get("ap"), "ar": c.get("ar"),
+                "so_closed": c.get("so_closed_docs")}
+        c["status"], c["detail"], c["gap"] = _classify(_num(c.get("po_total")), node)
         chains.append(c)
     chains.sort(key=lambda c: (str(c.get("po_date") or ""), str(c.get("po"))), reverse=True)
     return {"date_from": oil.get("date_from"), "date_to": oil.get("date_to"),
